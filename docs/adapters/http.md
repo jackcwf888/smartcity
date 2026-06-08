@@ -13,7 +13,7 @@ The `http` adapter sends a webhook request to an external agent service. The age
 
 ## When Not to Use
 
-- If the agent runs locally on the same machine (use `process`, `claude_local`, or `codex_local`)
+- If the agent runs as an in-process model adapter and needs stream capture (use a local model adapter)
 - If you need stdout capture and real-time run viewing
 
 ## Configuration
@@ -22,7 +22,8 @@ The `http` adapter sends a webhook request to an external agent service. The age
 |-------|------|----------|-------------|
 | `url` | string | Yes | Webhook URL to POST to |
 | `headers` | object | No | Additional HTTP headers |
-| `timeoutSec` | number | No | Request timeout |
+| `timeoutMs` | number | No | Request timeout in milliseconds |
+| `timeoutSec` | number | No | Request timeout in seconds, supported for compatibility |
 
 ## How It Works
 
