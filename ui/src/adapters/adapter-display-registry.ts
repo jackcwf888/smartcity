@@ -14,6 +14,7 @@ import {
   Sparkles,
   Terminal,
   Cpu,
+  Network,
 } from "lucide-react";
 import { OpenCodeLogoIcon } from "@/components/OpenCodeLogoIcon";
 import { HermesIcon } from "@/components/HermesIcon";
@@ -97,6 +98,11 @@ const adapterDisplayMap: Record<string, AdapterDisplayInfo> = {
     label: "Pi",
     description: "Local Pi agent",
     icon: Terminal,
+  },
+  local_api_model: {
+    label: "Local API Model",
+    description: "Local OpenAI-compatible model API",
+    icon: Network,
   },
   cursor: {
     label: "Cursor",
