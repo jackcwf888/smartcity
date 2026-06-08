@@ -16,8 +16,8 @@ afterEach(async () => {
   );
 });
 
-async function startTestServer() {
-  const started = startToolGatewayServer({ host: "127.0.0.1", port: 0, auditStore: createMemoryAuditStore() });
+async function startTestServer(token?: string) {
+  const started = startToolGatewayServer({ host: "127.0.0.1", port: 0, auditStore: createMemoryAuditStore(), token });
   servers.push(started.server);
   await new Promise<void>((resolve) => started.server.once("listening", resolve));
   const address = started.server.address();
@@ -41,5 +41,23 @@ describe("tool gateway server", () => {
       body: JSON.stringify({ meta: { runId: "run-1" }, session: {} }),
     });
     expect(await res.json()).toMatchObject({ ok: false, errorCode: "browser_runtime_unavailable" });
+  });
+
+  it("requires bearer auth when token is configured", async () => {
+    const baseUrl = await startTestServer("secret-token");
+    const denied = await fetch(`${baseUrl}/tools/approval/preview`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ meta: { runId: "run-1" }, operation: { tool: "http.request" } }),
+    });
+    expect(denied.status).toBe(401);
+
+    const allowed = await fetch(`${baseUrl}/tools/approval/preview`, {
+      method: "POST",
+      headers: { authorization: "Bearer secret-token", "content-type": "application/json" },
+      body: JSON.stringify({ meta: { runId: "run-1" }, operation: { tool: "http.request" } }),
+    });
+    expect(allowed.status).toBe(200);
+    expect(await allowed.json()).toMatchObject({ ok: true, tool: "approval.preview" });
   });
 });

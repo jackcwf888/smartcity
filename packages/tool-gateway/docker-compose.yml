@@ -1,0 +1,24 @@
+services:
+  tool-gateway:
+    build:
+      context: ../..
+      dockerfile: packages/tool-gateway/Dockerfile
+    image: paperclip-tool-gateway:local
+    container_name: paperclip-tool-gateway
+    restart: unless-stopped
+    ports:
+      - "${PAPERCLIP_TOOL_GATEWAY_BIND:-127.0.0.1}:${PAPERCLIP_TOOL_GATEWAY_PORT:-39210}:39210"
+    environment:
+      NODE_ENV: production
+      PAPERCLIP_TOOL_GATEWAY_HOST: 0.0.0.0
+      PAPERCLIP_TOOL_GATEWAY_PORT: "39210"
+      PAPERCLIP_TOOL_GATEWAY_TOKEN: "${PAPERCLIP_TOOL_GATEWAY_TOKEN:-}"
+    networks:
+      - default
+      - paperclip
+
+networks:
+  default:
+  paperclip:
+    external: true
+    name: "${PAPERCLIP_DOCKER_NETWORK:-paperclip-deploy_default}"

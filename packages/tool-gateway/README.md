@@ -53,6 +53,42 @@ When `PAPERCLIP_TOOL_GATEWAY_TOKEN` is set, all routes except `/health` require:
 Authorization: Bearer <token>
 ```
 
+## Local Docker
+
+Build and run the gateway as an isolated local service:
+
+```sh
+cd packages/tool-gateway
+docker compose up -d --build
+curl http://127.0.0.1:39210/health
+```
+
+The Compose file binds the service to `127.0.0.1:39210` so it is reachable
+from the VPS host and local Paperclip adapters but not exposed publicly.
+
+## Paperclip HTTP Adapter
+
+Until a dedicated `tool_gateway` adapter is added, configure the existing
+Paperclip HTTP adapter to call the gateway.
+
+When the adapter runs inside the Paperclip container, use `http://paperclip-tool-gateway:39210`, not `127.0.0.1`.
+
+```json
+{
+  "url": "http://paperclip-tool-gateway:39210/tools/approval/preview",
+  "method": "POST",
+  "headers": {
+    "authorization": "Bearer <gateway-token>"
+  },
+  "payloadTemplate": {
+    "requestedBy": "paperclip-http-adapter"
+  },
+  "timeoutMs": 30000
+}
+```
+
+See `examples/paperclip-http-adapter-config.json` for a concrete template.
+
 ## Safety Defaults
 
 - Bind to localhost by default.
@@ -84,3 +120,12 @@ Authorization: Bearer <token>
   }
 }
 ```
+```json
+{
+  "ok": false,
+  "errorCode": "browser_runtime_unavailable"
+}
+```
+
+This is intentional in phase 2. Browser automation should only be enabled after
+the Stagehand runtime is deployed and covered by approval/audit tests.
