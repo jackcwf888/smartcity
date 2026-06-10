@@ -3,6 +3,8 @@ import { redactDeep } from "./redaction.js";
 import type {
   AuditStore,
   BrowserUnavailableRequest,
+  BrowserUseRunRequest,
+  BrowserUseRuntime,
   GatewayResponse,
   HttpToolRequest,
   OpenApiInspectRequest,
@@ -10,6 +12,10 @@ import type {
 } from "./types.js";
 
 const WRITE_METHODS = new Set(["POST", "PUT", "PATCH", "DELETE"]);
+const DEFAULT_BROWSER_USE_BASE_URL = "https://api.browser-use.com/api/v3";
+const DEFAULT_BROWSER_USE_POLL_INTERVAL_MS = 2000;
+const DEFAULT_BROWSER_USE_TIMEOUT_MS = 120000;
+const TERMINAL_BROWSER_USE_STATUSES = new Set(["idle", "stopped", "error", "timed_out", "completed", "done", "failed"]);
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return Boolean(value) && typeof value === "object" && !Array.isArray(value);
@@ -143,6 +149,45 @@ function parseHttpToolRequest(input: unknown): HttpToolRequest | null {
   };
 }
 
+function parseBrowserUseRunRequest(input: unknown): BrowserUseRunRequest | null {
+  if (!isRecord(input)) return null;
+  return {
+    meta: readMeta(input),
+    task: input.task,
+    allowedDomains: input.allowedDomains,
+    sessionId: input.sessionId,
+    model: input.model,
+    timeoutMs: input.timeoutMs,
+    policy: isRecord(input.policy) ? { requiresApproval: input.policy.requiresApproval } : {},
+    provider: isRecord(input.provider)
+      ? {
+          apiKey: input.provider.apiKey,
+          baseUrl: input.provider.baseUrl,
+          pollIntervalMs: input.provider.pollIntervalMs,
+        }
+      : {},
+  };
+}
+
+async function readJsonBody(response: Response): Promise<unknown> {
+  const text = await response.text();
+  if (!text) return null;
+  try {
+    return JSON.parse(text);
+  } catch {
+    return text;
+  }
+}
+
+function terminalBrowserUseStatus(status: string): boolean {
+  return TERMINAL_BROWSER_USE_STATUSES.has(status.toLowerCase());
+}
+
+function browserUseOkStatus(status: string): boolean {
+  const normalized = status.toLowerCase();
+  return normalized !== "error" && normalized !== "timed_out" && normalized !== "failed";
+}
+
 export async function executeHttpRequest(input: unknown, auditStore: AuditStore): Promise<GatewayResponse> {
   const parsed = parseHttpToolRequest(input);
   const meta = readMeta(input);
@@ -255,7 +300,7 @@ export async function inspectOpenApi(input: unknown, auditStore: AuditStore): Pr
     });
   }
 
-  let document = input.source.document;
+  let document = getOpenApiDocument(input as unknown as OpenApiInspectRequest);
   if (!document && typeof input.source.url === "string") {
     const response = await fetch(input.source.url);
     document = await response.json();
@@ -298,6 +343,184 @@ export async function previewApproval(input: unknown, auditStore: AuditStore): P
   });
 }
 
+export async function executeBrowserUseRun(
+  input: unknown,
+  auditStore: AuditStore,
+  runtime: BrowserUseRuntime = {},
+): Promise<GatewayResponse> {
+  const parsed = parseBrowserUseRunRequest(input);
+  const meta = readMeta(input);
+  if (!parsed) {
+    return responseFromAudit(false, "browser-use.run", auditStore, {
+      meta,
+      errorCode: "invalid_request",
+      errorMessage: "Browser Use run requires a task payload",
+    });
+  }
+
+  const task = readString(parsed.task);
+  if (!task) {
+    return responseFromAudit(false, "browser-use.run", auditStore, {
+      meta: parsed.meta,
+      errorCode: "invalid_request",
+      errorMessage: "Browser Use run requires task",
+    });
+  }
+
+  if (parsed.policy?.requiresApproval === true && !parsed.meta?.approvalId) {
+    return responseFromAudit(false, "browser-use.run", auditStore, {
+      meta: parsed.meta,
+      errorCode: "approval_required",
+      errorMessage: "This Browser Use run requires approvalId",
+      requestSummary: `Browser Use task: ${task}`,
+    });
+  }
+
+  const apiKey = readString(parsed.provider?.apiKey) || readString(process.env.BROWSER_USE_API_KEY);
+  if (!apiKey) {
+    return responseFromAudit(false, "browser-use.run", auditStore, {
+      meta: parsed.meta,
+      errorCode: "browser_use_not_configured",
+      errorMessage: "Browser Use API key is not configured",
+    });
+  }
+
+  const baseUrl = readString(parsed.provider?.baseUrl) || readString(process.env.BROWSER_USE_BASE_URL) || DEFAULT_BROWSER_USE_BASE_URL;
+  const pollIntervalMs = Math.max(1, readNumber(parsed.provider?.pollIntervalMs, DEFAULT_BROWSER_USE_POLL_INTERVAL_MS));
+  const timeoutMs = Math.max(pollIntervalMs, readNumber(parsed.timeoutMs, DEFAULT_BROWSER_USE_TIMEOUT_MS));
+  const maxPollAttempts = Math.max(1, Math.ceil(timeoutMs / pollIntervalMs));
+  const fetchImpl = runtime.fetch ?? fetch;
+  const sleep = runtime.sleep ?? (async (ms: number) => {
+    await new Promise((resolve) => setTimeout(resolve, ms));
+  });
+
+  const target = baseUrl;
+  const allowedDomains = readStringArray(parsed.allowedDomains);
+  const createPayload: Record<string, unknown> = { task };
+  if (allowedDomains.length) createPayload.allowed_domains = allowedDomains;
+  const sessionId = readString(parsed.sessionId);
+  if (sessionId) createPayload.session_id = sessionId;
+  const model = readString(parsed.model);
+  if (model) createPayload.model = model;
+
+  try {
+    const createResponse = await fetchImpl(`${baseUrl}/sessions`, {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        "X-Browser-Use-API-Key": apiKey,
+      },
+      body: JSON.stringify(createPayload),
+    });
+    const createdBody = await readJsonBody(createResponse);
+    if (!createResponse.ok) {
+      return responseFromAudit(false, "browser-use.run", auditStore, {
+        meta: parsed.meta,
+        target,
+        requestSummary: `Browser Use task: ${task}`,
+        errorCode: "upstream_http_error",
+        errorMessage: `Browser Use create session returned HTTP ${createResponse.status}`,
+        retryable: createResponse.status >= 500 || createResponse.status === 429,
+        data: {
+          status: createResponse.status,
+          body: redactDeep(createdBody),
+        },
+      });
+    }
+
+    const created = isRecord(createdBody) ? createdBody : {};
+    const providerSessionId = readString(created.id) || readString(created.session_id);
+    const liveUrl = readString(created.live_url) || readString(created.liveUrl) || null;
+    if (!providerSessionId) {
+      return responseFromAudit(false, "browser-use.run", auditStore, {
+        meta: parsed.meta,
+        target,
+        requestSummary: `Browser Use task: ${task}`,
+        errorCode: "invalid_upstream_response",
+        errorMessage: "Browser Use create session response did not include a session id",
+      });
+    }
+
+    let finalSession = created;
+    let status = readString(created.status, "running");
+    let attempts = 0;
+    while (!terminalBrowserUseStatus(status) && attempts < maxPollAttempts) {
+      attempts += 1;
+      await sleep(pollIntervalMs);
+      const statusResponse = await fetchImpl(`${baseUrl}/sessions/${encodeURIComponent(providerSessionId)}`, {
+        method: "GET",
+        headers: {
+          "X-Browser-Use-API-Key": apiKey,
+        },
+      });
+      const statusBody = await readJsonBody(statusResponse);
+      if (!statusResponse.ok) {
+        return responseFromAudit(false, "browser-use.run", auditStore, {
+          meta: parsed.meta,
+          target,
+          requestSummary: `Browser Use task: ${task}`,
+          errorCode: "upstream_http_error",
+          errorMessage: `Browser Use get session returned HTTP ${statusResponse.status}`,
+          retryable: statusResponse.status >= 500 || statusResponse.status === 429,
+          data: {
+            status: statusResponse.status,
+            providerSessionId,
+            body: redactDeep(statusBody),
+          },
+        });
+      }
+      finalSession = isRecord(statusBody) ? statusBody : {};
+      status = readString(finalSession.status, status);
+    }
+
+    if (!terminalBrowserUseStatus(status)) {
+      return responseFromAudit(false, "browser-use.run", auditStore, {
+        meta: parsed.meta,
+        target,
+        requestSummary: `Browser Use task: ${task}`,
+        errorCode: "timeout",
+        errorMessage: `Browser Use session ${providerSessionId} did not finish within ${timeoutMs}ms`,
+        retryable: true,
+        data: {
+          providerSessionId,
+          status,
+        },
+      });
+    }
+
+    const output = redactDeep(isRecord(finalSession) ? finalSession.output ?? null : null);
+    const effectiveLiveUrl = readString((finalSession as Record<string, unknown>).live_url) || readString((finalSession as Record<string, unknown>).liveUrl) || liveUrl;
+    const ok = browserUseOkStatus(status);
+    return responseFromAudit(ok, "browser-use.run", auditStore, {
+      meta: parsed.meta,
+      target,
+      requestSummary: `Browser Use task: ${task}`,
+      approvalId: typeof parsed.meta?.approvalId === "string" ? parsed.meta.approvalId : null,
+      resultSummary: `Browser Use session ${providerSessionId} finished with status ${status}`,
+      errorCode: ok ? null : "browser_use_failed",
+      errorMessage: ok ? null : `Browser Use session ${providerSessionId} finished with status ${status}`,
+      retryable: false,
+      data: {
+        provider: "browser-use",
+        providerSessionId,
+        liveUrl: effectiveLiveUrl || null,
+        status,
+        output,
+        allowedDomains,
+      },
+    });
+  } catch (error) {
+    return responseFromAudit(false, "browser-use.run", auditStore, {
+      meta: parsed.meta,
+      target,
+      requestSummary: `Browser Use task: ${task}`,
+      errorCode: "request_failed",
+      errorMessage: error instanceof Error ? error.message : "Browser Use request failed",
+      retryable: true,
+    });
+  }
+}
+
 export async function browserUnavailable(
   tool: "browser.session" | "browser.act" | "browser.extract",
   input: BrowserUnavailableRequest,
@@ -306,6 +529,6 @@ export async function browserUnavailable(
   return responseFromAudit(false, tool, auditStore, {
     meta: readMeta(input),
     errorCode: "browser_runtime_unavailable",
-    errorMessage: "Browser automation runtime is not configured yet. Wire Stagehand before using this tool.",
+    errorMessage: "Browser automation runtime is not configured yet. Wire Browser Use or another browser backend before using this tool.",
   });
 }

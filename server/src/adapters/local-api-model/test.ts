@@ -4,14 +4,9 @@ import type {
   AdapterEnvironmentTestResult,
 } from "../types.js";
 import { asNumber, asString, parseObject } from "../utils.js";
+import { DEFAULT_BASE_URL, normalizeBaseUrl } from "./base-url.js";
 
-const DEFAULT_BASE_URL = "http://127.0.0.1:28909/v1";
 const DEFAULT_MODEL = "gemma-4-12B-it-Q4_K_M.gguf";
-
-function normalizeBaseUrl(raw: unknown): string {
-  const value = asString(raw, DEFAULT_BASE_URL).trim() || DEFAULT_BASE_URL;
-  return value.replace(/\/+$/, "");
-}
 
 function resolveApiKey(config: Record<string, unknown>): string {
   const direct = asString(config.apiKey, "").trim();

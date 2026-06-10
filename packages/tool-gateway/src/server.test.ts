@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import type http from "node:http";
 import { createMemoryAuditStore } from "./audit-store.js";
 import { startToolGatewayServer } from "./server.js";
+import type { BrowserUseRuntime, ToolGatewayConfig } from "./types.js";
 
 const servers: http.Server[] = [];
 
@@ -16,8 +17,13 @@ afterEach(async () => {
   );
 });
 
-async function startTestServer(token?: string) {
-  const started = startToolGatewayServer({ host: "127.0.0.1", port: 0, auditStore: createMemoryAuditStore(), token });
+async function startTestServer(config: Partial<ToolGatewayConfig> = {}) {
+  const started = startToolGatewayServer({
+    host: "127.0.0.1",
+    port: 0,
+    auditStore: createMemoryAuditStore(),
+    ...config,
+  });
   servers.push(started.server);
   await new Promise<void>((resolve) => started.server.once("listening", resolve));
   const address = started.server.address();
@@ -43,8 +49,60 @@ describe("tool gateway server", () => {
     expect(await res.json()).toMatchObject({ ok: false, errorCode: "browser_runtime_unavailable" });
   });
 
+  it("runs the Browser Use route with an injected runtime", async () => {
+    const browserUseRuntime: BrowserUseRuntime = {
+      fetch: async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        if (url.endsWith("/sessions")) {
+          expect(init?.method).toBe("POST");
+          return new Response(JSON.stringify({ id: "session-1", status: "running" }), {
+            status: 200,
+            headers: { "content-type": "application/json" },
+          });
+        }
+        if (url.endsWith("/sessions/session-1")) {
+          return new Response(JSON.stringify({
+            id: "session-1",
+            status: "idle",
+            output: "Example Domain",
+            live_url: "https://live.example.com/session-1",
+          }), {
+            status: 200,
+            headers: { "content-type": "application/json" },
+          });
+        }
+        throw new Error(`Unexpected URL ${url}`);
+      },
+      sleep: async () => {},
+    };
+
+    const baseUrl = await startTestServer({ browserUseRuntime });
+    const res = await fetch(`${baseUrl}/tools/browser-use/run`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        meta: { runId: "run-1" },
+        task: "Open example.com and read the title",
+        allowedDomains: ["example.com"],
+        provider: { apiKey: "bu_test", baseUrl: "https://api.browser-use.com/api/v3", pollIntervalMs: 1 },
+        timeoutMs: 5,
+      }),
+    });
+
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({
+      ok: true,
+      tool: "browser-use.run",
+      data: {
+        providerSessionId: "session-1",
+        status: "idle",
+        output: "Example Domain",
+      },
+    });
+  });
+
   it("requires bearer auth when token is configured", async () => {
-    const baseUrl = await startTestServer("secret-token");
+    const baseUrl = await startTestServer({ token: "secret-token" });
     const denied = await fetch(`${baseUrl}/tools/approval/preview`, {
       method: "POST",
       headers: { "content-type": "application/json" },

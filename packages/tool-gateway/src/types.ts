@@ -55,6 +55,23 @@ export interface OpenApiInspectRequest {
   };
 }
 
+export interface BrowserUseRunRequest {
+  meta?: ToolRequestMeta;
+  task?: unknown;
+  allowedDomains?: unknown;
+  sessionId?: unknown;
+  model?: unknown;
+  timeoutMs?: unknown;
+  policy?: {
+    requiresApproval?: unknown;
+  };
+  provider?: {
+    apiKey?: unknown;
+    baseUrl?: unknown;
+    pollIntervalMs?: unknown;
+  };
+}
+
 export type BrowserUnavailableRequest = unknown;
 
 export interface AuditRecord {
@@ -89,9 +106,15 @@ export interface AuditStore {
   listAll(): AuditRecord[];
 }
 
+export interface BrowserUseRuntime {
+  fetch?: typeof fetch;
+  sleep?: (ms: number) => Promise<void>;
+}
+
 export interface ToolGatewayConfig {
   host?: string;
   port?: number;
   token?: string | null;
   auditStore?: AuditStore;
+  browserUseRuntime?: BrowserUseRuntime;
 }

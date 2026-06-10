@@ -13,6 +13,8 @@ services:
       PAPERCLIP_TOOL_GATEWAY_HOST: 0.0.0.0
       PAPERCLIP_TOOL_GATEWAY_PORT: "39210"
       PAPERCLIP_TOOL_GATEWAY_TOKEN: "${PAPERCLIP_TOOL_GATEWAY_TOKEN:-}"
+      BROWSER_USE_API_KEY: "${BROWSER_USE_API_KEY:-}"
+      BROWSER_USE_BASE_URL: "${BROWSER_USE_BASE_URL:-https://api.browser-use.com/api/v3}"
     networks:
       - default
       - paperclip

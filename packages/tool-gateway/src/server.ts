@@ -2,11 +2,12 @@ import http from "node:http";
 import { createMemoryAuditStore } from "./audit-store.js";
 import {
   browserUnavailable,
+  executeBrowserUseRun,
   executeHttpRequest,
   inspectOpenApi,
   previewApproval,
 } from "./tools.js";
-import type { AuditStore, GatewayResponse, ToolGatewayConfig } from "./types.js";
+import type { AuditStore, BrowserUseRuntime, GatewayResponse, ToolGatewayConfig } from "./types.js";
 
 const DEFAULT_HOST = "127.0.0.1";
 const DEFAULT_PORT = 39210;
@@ -15,6 +16,7 @@ const MAX_BODY_BYTES = 1024 * 1024;
 interface HandlerOptions {
   auditStore?: AuditStore;
   token?: string | null;
+  browserUseRuntime?: BrowserUseRuntime;
 }
 
 function sendJson(res: http.ServerResponse, statusCode: number, body: unknown) {
@@ -76,7 +78,12 @@ function getRunIdFromPath(pathname: string): string | null {
   return match ? decodeURIComponent(match[1]) : null;
 }
 
-async function dispatch(pathname: string, body: unknown, auditStore: AuditStore): Promise<GatewayResponse> {
+async function dispatch(
+  pathname: string,
+  body: unknown,
+  auditStore: AuditStore,
+  browserUseRuntime?: BrowserUseRuntime,
+): Promise<GatewayResponse> {
   switch (pathname) {
     case "/tools/http/request":
       return executeHttpRequest(body, auditStore);
@@ -84,6 +91,8 @@ async function dispatch(pathname: string, body: unknown, auditStore: AuditStore)
       return inspectOpenApi(body, auditStore);
     case "/tools/approval/preview":
       return previewApproval(body, auditStore);
+    case "/tools/browser-use/run":
+      return executeBrowserUseRun(body, auditStore, browserUseRuntime);
     case "/tools/browser/session":
       return browserUnavailable("browser.session", body, auditStore);
     case "/tools/browser/act":
@@ -112,7 +121,7 @@ export function createToolGatewayHandler(options: HandlerOptions = {}) {
           ok: true,
           service: "paperclip-tool-gateway",
           stagehand: "not_configured",
-          browser: "unavailable",
+          browser: process.env.BROWSER_USE_API_KEY ? "configured" : "not_configured",
         });
         return;
       }
@@ -138,7 +147,7 @@ export function createToolGatewayHandler(options: HandlerOptions = {}) {
         return;
       }
 
-      const response = await dispatch(url.pathname, await parseBody(req), auditStore);
+      const response = await dispatch(url.pathname, await parseBody(req), auditStore, options.browserUseRuntime);
       sendJson(res, response.ok ? 200 : 400, response);
     } catch (error) {
       const message = error instanceof Error ? error.message : "Unknown gateway error";
@@ -152,7 +161,11 @@ export function startToolGatewayServer(config: ToolGatewayConfig = {}) {
   const port = config.port ?? Number(process.env.PAPERCLIP_TOOL_GATEWAY_PORT ?? DEFAULT_PORT);
   const token = config.token ?? process.env.PAPERCLIP_TOOL_GATEWAY_TOKEN ?? null;
   const auditStore = config.auditStore ?? createMemoryAuditStore();
-  const server = http.createServer(createToolGatewayHandler({ auditStore, token }));
+  const server = http.createServer(createToolGatewayHandler({
+    auditStore,
+    token,
+    browserUseRuntime: config.browserUseRuntime,
+  }));
   server.listen(port, host);
   return { server, host, port };
 }

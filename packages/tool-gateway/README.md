@@ -22,6 +22,7 @@ Initial tool surface:
 GET  /health
 POST /tools/http/request
 POST /tools/openapi/inspect
+POST /tools/browser-use/run
 POST /tools/browser/session
 POST /tools/browser/act
 POST /tools/browser/extract
@@ -29,9 +30,9 @@ POST /tools/approval/preview
 GET  /runs/:runId/audit
 ```
 
-The browser endpoints are intentionally present but disabled until a Stagehand
-runtime is wired. This keeps the API contract stable without pretending browser
-automation is ready.
+The Browser Use endpoint is now the active browser automation route. The legacy
+browser session/act/extract endpoints remain present but disabled until a
+separate browser runtime is wired.
 
 ## Run
 
@@ -45,6 +46,8 @@ Environment:
 PAPERCLIP_TOOL_GATEWAY_HOST=127.0.0.1
 PAPERCLIP_TOOL_GATEWAY_PORT=39210
 PAPERCLIP_TOOL_GATEWAY_TOKEN=optional-shared-token
+BROWSER_USE_API_KEY=bu_...
+BROWSER_USE_BASE_URL=https://api.browser-use.com/api/v3
 ```
 
 When `PAPERCLIP_TOOL_GATEWAY_TOKEN` is set, all routes except `/health` require:
@@ -65,6 +68,51 @@ curl http://127.0.0.1:39210/health
 
 The Compose file binds the service to `127.0.0.1:39210` so it is reachable
 from the VPS host and local Paperclip adapters but not exposed publicly.
+
+## Browser Use
+
+`POST /tools/browser-use/run` accepts a bounded browser task and forwards it to
+Browser Use Cloud API v3. The gateway creates a session, polls until terminal
+status, and stores the result in audit logs.
+
+Example request:
+
+```json
+{
+  "meta": {
+    "runId": "run-1",
+    "issueId": "issue-1",
+    "approvalId": "approval-1"
+  },
+  "task": "Open https://example.com and return only the page title",
+  "allowedDomains": ["example.com"],
+  "policy": {
+    "requiresApproval": false
+  }
+}
+```
+
+Example success fields:
+
+```json
+{
+  "ok": true,
+  "tool": "browser-use.run",
+  "data": {
+    "provider": "browser-use",
+    "providerSessionId": "session-123",
+    "liveUrl": "https://...",
+    "status": "idle",
+    "output": "Example Domain"
+  }
+}
+```
+
+Run the real integration smoke against Browser Use with:
+
+```sh
+BROWSER_USE_API_KEY=bu_... scripts/smoke/tool-gateway-browser-use.sh
+```
 
 ## Paperclip HTTP Adapter
 
@@ -96,7 +144,8 @@ See `examples/paperclip-http-adapter-config.json` for a concrete template.
   `policy.requiresApproval` is true.
 - Enforce `policy.allowedHosts` when supplied.
 - Redact secrets from audit records and responses.
-- Keep browser automation disabled until a runtime is explicitly configured.
+- Keep legacy browser runtime endpoints disabled until a separate runtime is
+  explicitly configured.
 
 ## Example HTTP Tool Call
 
@@ -127,5 +176,5 @@ See `examples/paperclip-http-adapter-config.json` for a concrete template.
 }
 ```
 
-This is intentional in phase 2. Browser automation should only be enabled after
-the Stagehand runtime is deployed and covered by approval/audit tests.
+This remains intentional for the legacy `/tools/browser/*` endpoints. Browser
+Use is the active browser route in phase 3.

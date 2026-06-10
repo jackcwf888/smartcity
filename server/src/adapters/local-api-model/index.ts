@@ -1,8 +1,10 @@
 import type { AdapterConfigSchema, AdapterModel, ServerAdapterModule } from "../types.js";
 import { execute } from "./execute.js";
+import { normalizeBaseUrl } from "./base-url.js";
 import { testEnvironment } from "./test.js";
 
 const DEFAULT_BASE_URL = "http://127.0.0.1:28909/v1";
+const DOCKER_GATEWAY_HINT = "If Paperclip runs in Docker, localhost will be rewritten to the configured host gateway when PAPERCLIP_LOCAL_API_HOST_GATEWAY is set.";
 const DEFAULT_MODELS: AdapterModel[] = [
   { id: "gemma-4-12B-it-Q4_K_M.gguf", label: "Gemma 4 12B (local)" },
 ];
@@ -22,7 +24,7 @@ function dedupeModels(models: AdapterModel[]): AdapterModel[] {
 }
 
 async function fetchModels(baseUrl = DEFAULT_BASE_URL): Promise<AdapterModel[]> {
-  const response = await fetch(`${baseUrl.replace(/\/+$/, "")}/models`);
+  const response = await fetch(`${normalizeBaseUrl(baseUrl)}/models`);
   if (!response.ok) return [];
   const payload = await response.json() as { data?: unknown };
   const data = Array.isArray(payload.data) ? payload.data : [];
@@ -63,7 +65,7 @@ export function getConfigSchema(): AdapterConfigSchema {
         label: "Base URL",
         type: "text",
         default: DEFAULT_BASE_URL,
-        hint: "OpenAI-compatible endpoint root, for example http://127.0.0.1:28909/v1",
+        hint: `OpenAI-compatible endpoint root, for example http://127.0.0.1:28909/v1. ${DOCKER_GATEWAY_HINT}`,
         required: true,
       },
       {
@@ -117,6 +119,7 @@ Use this adapter to call a local or LAN OpenAI-compatible API.
 
 Core fields:
 - baseUrl: OpenAI-compatible /v1 endpoint root, default ${DEFAULT_BASE_URL}
+- localhost/127.0.0.1 is automatically rewritten to the Docker host gateway when PAPERCLIP_LOCAL_API_HOST_GATEWAY is set
 - model: model id passed to /chat/completions
 - apiKey, env.OPENAI_API_KEY, or env.LOCAL_API_MODEL_API_KEY: optional bearer token
 - temperature: optional sampling temperature
