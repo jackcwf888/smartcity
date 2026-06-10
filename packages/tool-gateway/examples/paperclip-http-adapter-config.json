@@ -1,0 +1,14 @@
+{
+  "url": "http://paperclip-tool-gateway:39210/tools/approval/preview",
+  "method": "POST",
+  "headers": {
+    "authorization": "Bearer <gateway-token>"
+  },
+  "payloadTemplate": {
+    "requestedBy": "paperclip-http-adapter",
+    "operation": {
+      "tool": "http.request"
+    }
+  },
+  "timeoutMs": 30000
+}
